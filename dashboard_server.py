@@ -764,18 +764,45 @@ def admin_delete_official(name):
         del OFFICIALS[name]
         save_officials(dict(OFFICIALS))
     return jsonify({"ok": True})
-
 @app.route("/notify", methods=["POST"])
 def notify():
-    d=request.json or {}
-    vid=str(uuid.uuid4())[:8]
+    d = request.json or {}
+    official_name = d.get("official_name", "")
+
+    # ✅ Validate official exists
+    with OFFICIALS_LOCK:
+        match = next((k for k in OFFICIALS if k.lower() == official_name.lower()), None)
+    if not match:
+        return jsonify({"ok": False, "error": f"Official '{official_name}' not found."}), 404
+
+    vid = str(uuid.uuid4())[:8]
     with VISITS_LOCK:
-        VISITS[vid]={"visit_id":vid,"official_name":d.get("official_name",""),
-          "visitor_name":d.get("visitor_name",""),"photo_b64":d.get("photo_b64",""),
-          "timestamp":time.time(),"responded":False,"response_action":None,
-          "response_extra":"","response_summary":"","response_time_sec":None}
-    print(f"[Server] {vid}: {d.get('visitor_name')} → {d.get('official_name')}")
-    return jsonify({"ok":True,"visit_id":vid})
+        VISITS[vid] = {
+            "visit_id":          vid,
+            "official_name":     match,   # normalized casing
+            "visitor_name":      d.get("visitor_name", ""),
+            "photo_b64":         d.get("photo_b64", ""),
+            "timestamp":         time.time(),
+            "responded":         False,
+            "response_action":   None,
+            "response_extra":    "",
+            "response_summary":  "",
+            "response_time_sec": None,
+        }
+    print(f"[Server] {vid}: {d.get('visitor_name')} → {match}")
+    return jsonify({"ok": True, "visit_id": vid})
+
+# @app.route("/notify", methods=["POST"])
+# def notify():
+#     d=request.json or {}
+#     vid=str(uuid.uuid4())[:8]
+#     with VISITS_LOCK:
+#         VISITS[vid]={"visit_id":vid,"official_name":d.get("official_name",""),
+#           "visitor_name":d.get("visitor_name",""),"photo_b64":d.get("photo_b64",""),
+#           "timestamp":time.time(),"responded":False,"response_action":None,
+#           "response_extra":"","response_summary":"","response_time_sec":None}
+#     print(f"[Server] {vid}: {d.get('visitor_name')} → {d.get('official_name')}")
+#     return jsonify({"ok":True,"visit_id":vid})
 
 @app.route("/respond/<vid>", methods=["POST"])
 def respond(vid):
@@ -799,17 +826,37 @@ def poll(vid):
       "response_extra":v.get("response_extra",""),
       "response_summary":v.get("response_summary","")})
 
+# @app.route("/dashboard/<path:official_name>")
+# def dashboard(official_name):
+#     with OFFICIALS_LOCK: sl=[n for n in OFFICIALS if n.lower()!=official_name.lower()]
+#     return render_template_string(DASHBOARD_HTML,official_name=official_name,staff_list=sl)
 @app.route("/dashboard/<path:official_name>")
 def dashboard(official_name):
-    with OFFICIALS_LOCK: sl=[n for n in OFFICIALS if n.lower()!=official_name.lower()]
-    return render_template_string(DASHBOARD_HTML,official_name=official_name,staff_list=sl)
+    with OFFICIALS_LOCK:
+        if official_name not in OFFICIALS:
+            return "Official not found.", 404
+        sl = [n for n in OFFICIALS if n.lower() != official_name.lower()]
+    return render_template_string(DASHBOARD_HTML, official_name=official_name, staff_list=sl)
 
-@app.route("/visits/<path:official_name>")
-def get_visits(official_name):
-    with VISITS_LOCK:
-        result=[v for v in VISITS.values() if v["official_name"].lower()==official_name.lower()]
-    result.sort(key=lambda x:x["timestamp"],reverse=True)
-    return jsonify({"visits":result})
+
+
+
+
+
+@app.route("/dashboard/<path:official_name>")
+def dashboard(official_name):
+    with OFFICIALS_LOCK:
+        if official_name not in OFFICIALS:
+            return "Official not found.", 404
+        sl = [n for n in OFFICIALS if n.lower() != official_name.lower()]
+    return render_template_string(DASHBOARD_HTML, official_name=official_name, staff_list=sl)
+
+# @app.route("/visits/<path:official_name>")
+# def get_visits(official_name):
+#     with VISITS_LOCK:
+#         result=[v for v in VISITS.values() if v["official_name"].lower()==official_name.lower()]
+#     result.sort(key=lambda x:x["timestamp"],reverse=True)
+#     return jsonify({"visits":result})
 
 if __name__ == "__main__":
     import socket

@@ -236,17 +236,17 @@ def home():
 
 @app.post("/notify", summary="Robot notifies server that a visitor arrived")
 def notify(body: NotifyBody):
-    """
-    Called by locabot_reception.py after Whisper transcribes the visitor's name
-    and the visitor selects an official from the on-screen overlay.
+    # ✅ Validate official exists
+    with OFFICIALS_LOCK:
+        match = next((k for k in OFFICIALS if k.lower() == body.official_name.lower()), None)
+    if not match:
+        raise HTTPException(status_code=404, detail=f"Official '{body.official_name}' not found.")
 
-    Returns a visit_id that the robot polls for an official's response.
-    """
     vid = str(uuid.uuid4())[:8]
     with VISITS_LOCK:
         VISITS[vid] = {
             "visit_id":          vid,
-            "official_name":     body.official_name,
+            "official_name":     match,   # use the correctly-cased name from OFFICIALS
             "visitor_name":      body.visitor_name,
             "photo_b64":         body.photo_b64 or "",
             "timestamp":         time.time(),
@@ -256,8 +256,33 @@ def notify(body: NotifyBody):
             "response_summary":  "",
             "response_time_sec": None,
         }
-    print(f"[Server] New visit {vid}: {body.visitor_name} → {body.official_name}")
+    print(f"[Server] New visit {vid}: {body.visitor_name} → {match}")
     return {"ok": True, "visit_id": vid}
+
+# @app.post("/notify", summary="Robot notifies server that a visitor arrived")
+# def notify(body: NotifyBody):
+#     """
+#     Called by locabot_reception.py after Whisper transcribes the visitor's name
+#     and the visitor selects an official from the on-screen overlay.
+
+#     Returns a visit_id that the robot polls for an official's response.
+#     """
+#     vid = str(uuid.uuid4())[:8]
+#     with VISITS_LOCK:
+#         VISITS[vid] = {
+#             "visit_id":          vid,
+#             "official_name":     body.official_name,
+#             "visitor_name":      body.visitor_name,
+#             "photo_b64":         body.photo_b64 or "",
+#             "timestamp":         time.time(),
+#             "responded":         False,
+#             "response_action":   None,
+#             "response_extra":    "",
+#             "response_summary":  "",
+#             "response_time_sec": None,
+#         }
+#     print(f"[Server] New visit {vid}: {body.visitor_name} → {body.official_name}")
+#     return {"ok": True, "visit_id": vid}
 
 
 @app.post("/respond/{visit_id}", summary="Official responds to a visit")
@@ -311,13 +336,11 @@ def poll(visit_id: str):
         "response_summary": v.get("response_summary", ""),
     }
 
-
-@app.get("/visits/{official_name:path}", summary="Get all visits for one official")
+@app.get("/visits/{official_name:path}")
 def get_visits(official_name: str):
-    """
-    Called by the official's dashboard frontend to populate their visit list.
-    Filtered by official name (case-insensitive).
-    """
+    with OFFICIALS_LOCK:
+        if official_name not in OFFICIALS:
+            raise HTTPException(status_code=404, detail="Official not found.")
     with VISITS_LOCK:
         result = [
             v for v in VISITS.values()
@@ -325,16 +348,26 @@ def get_visits(official_name: str):
         ]
     result.sort(key=lambda x: x["timestamp"], reverse=True)
     return {"visits": result}
+# @app.get("/visits/{official_name:path}", summary="Get all visits for one official")
+# def get_visits(official_name: str):
+#     """
+#     Called by the official's dashboard frontend to populate their visit list.
+#     Filtered by official name (case-insensitive).
+#     """
+#     with VISITS_LOCK:
+#         result = [
+#             v for v in VISITS.values()
+#             if v["official_name"].lower() == official_name.lower()
+#         ]
+#     result.sort(key=lambda x: x["timestamp"], reverse=True)
+#     return {"visits": result}
 
 
-@app.get("/dashboard/{official_name:path}", summary="Dashboard context for one official")
+@app.get("/dashboard/{official_name:path}")
 def dashboard(official_name: str):
-    """
-    Returns everything the official's dashboard page needs in one call:
-    - Their own visits list
-    - Other staff names (used for the redirect dropdown)
-    """
     with OFFICIALS_LOCK:
+        if official_name not in OFFICIALS:
+            raise HTTPException(status_code=404, detail="Official not found.")
         staff_list = [n for n in OFFICIALS if n.lower() != official_name.lower()]
     with VISITS_LOCK:
         visits = [
@@ -347,6 +380,26 @@ def dashboard(official_name: str):
         "staff_list":    staff_list,
         "visits":        visits,
     }
+# @app.get("/dashboard/{official_name:path}", summary="Dashboard context for one official")
+# def dashboard(official_name: str):
+#     """
+#     Returns everything the official's dashboard page needs in one call:
+#     - Their own visits list
+#     - Other staff names (used for the redirect dropdown)
+#     """
+#     with OFFICIALS_LOCK:
+#         staff_list = [n for n in OFFICIALS if n.lower() != official_name.lower()]
+#     with VISITS_LOCK:
+#         visits = [
+#             v for v in VISITS.values()
+#             if v["official_name"].lower() == official_name.lower()
+#         ]
+#     visits.sort(key=lambda x: x["timestamp"], reverse=True)
+#     return {
+#         "official_name": official_name,
+#         "staff_list":    staff_list,
+#         "visits":        visits,
+#     }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
